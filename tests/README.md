@@ -94,7 +94,7 @@ tests/
 ├── test_rotator_z.py             # ambix_rotator_z — invariants + golden
 ├── test_maxre.py                 # ambix_maxre — invariants + golden
 ├── test_move.py                  # ambix_move — translation/rotation bypass + energy
-├── test_warp.py                  # ambix_warp — identity at defaults + finite
+├── test_warp.py                  # ambix_warp — identity at defaults + finite, pre-emphasis energy + directions (5th order via testhost)
 ├── test_widening.py              # ambix_widening — finite under modulation
 ├── test_directional_loudness.py  # smoke only (config-heavy)
 ├── test_vmic.py                  # smoke only (config-heavy)
