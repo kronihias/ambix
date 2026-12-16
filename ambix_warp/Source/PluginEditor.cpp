@@ -119,7 +119,7 @@ Ambix_warpAudioProcessorEditor::Ambix_warpAudioProcessorEditor (Ambix_warpAudioP
     btn_preemp.setButtonText ("Pre-Emp");
     btn_preemp.setColour (ToggleButton::textColourId, Colours::white);
     btn_preemp.addListener (this);
-    btn_preemp.setTooltip ("pre-emphasis compensation");
+    btn_preemp.setTooltip ("on: sources keep their loudness when warped (default). off: diffuse sound stays evenly distributed");
 
     // --- Undo / Redo buttons ---
     addAndMakeVisible (btn_undo);
