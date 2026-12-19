@@ -123,7 +123,7 @@ Ambix_warpAudioProcessor::Ambix_warpAudioProcessor() :
     for (int order = 0; order <= AMBI_ORDER; order++)
     {
         SphericalHarmonic sph_h_in;
-        sph_h_in.Init(order);
+        sph_h_in.Init(order, true); // N3D, see conversion of Sh_transf in calcParams()
 
         Eigen::MatrixXd Sh_matrix;
         Sh_matrix.setZero(numsamples,AMBI_CHANNELS);
@@ -139,7 +139,7 @@ Ambix_warpAudioProcessor::Ambix_warpAudioProcessor() :
         // if input order is different a better solving has to be used for the inverse:
         Sh_matrix_inv_for_order[(size_t) order] = (Sh_matrix.transpose()*Sh_matrix).colPivHouseholderQr().inverse()*Sh_matrix.transpose();
 
-        sph_h_out_for_order[(size_t) order].Init(order);
+        sph_h_out_for_order[(size_t) order].Init(order, true); // N3D
     }
 
     // sized once here so calcParams() does not allocate
@@ -324,6 +324,13 @@ void Ambix_warpAudioProcessor::calcParams()
 
         int out_ambi_channels = (outOrder+1)*(outOrder+1);
 
+        // Sph_coord are the directions of the warped (output) field, Sph_coord_mod the
+        // directions of the original field they are read from: mu_mod = f(mu).
+        // To preserve the energy of warped sources the pre emphasis has to be
+        // sqrt(d mu_mod / d mu): boost where the field gets compressed, attenuate
+        // where it gets widened. The paper (Zotter, Pomberger: Warping of the Recording
+        // Angle in Ambisonics, eq. 8) defines the gain as function of the
+        // original direction, as it is applied before warping.
         for (int i=0; i < Sph_coord_mod.rows(); i++)
         {
             if (theta_alpha != 0.)
@@ -339,65 +346,32 @@ void Ambix_warpAudioProcessor::calcParams()
                     Sph_coord_mod(i,1) = asin((mu+theta_alpha)/(1+theta_alpha*mu));
 
                     // pre emphasis
-                    pre_emphasis(i) = (1+theta_alpha*mu)/sqrt(1-theta_alpha*theta_alpha);
+                    pre_emphasis(i) = sqrt(1-theta_alpha*theta_alpha)/(1+theta_alpha*mu);
                 } else {
-                    //warp towards equator (< 0.)or away from equator (> 0.)
+                    // warp towards equator (theta_alpha > 0.) or away from equator (theta_alpha < 0.)
                     // in the paper this parameter is called beta
+                    const double beta = std::abs(theta_alpha);
 
-                    // pre emphasis
-                    pre_emphasis(i) = sqrt((1-abs(theta_alpha))*(1+abs(theta_alpha)*mu*mu))/(1-abs(theta_alpha)*mu*mu);
+                    // sqrt of the derivative of (1-beta)*x/(1-beta*x^2)
+                    auto curve_gain = [beta] (double x)
+                    {
+                        return sqrt((1-beta)*(1+beta*x*x))/(1-beta*x*x);
+                    };
 
                     if (theta_alpha > 0.) {
 
                         Sph_coord_mod(i,1) = asin((theta_alpha-1+sqrt(pow(theta_alpha-1,2)+4*theta_alpha*pow(mu,2)))/(2*theta_alpha*mu));
 
+                        // inverse of the curve below: evaluate at the original direction
+                        pre_emphasis(i) = 1/curve_gain(sin(Sph_coord_mod(i,1)));
+
                     } else {
                         Sph_coord_mod(i,1) = asin(((1+theta_alpha)*mu)/(1+theta_alpha*pow(mu,2)));
-                        pre_emphasis(i) = 1/pre_emphasis(i); // this is ^sgn(beta)
+                        pre_emphasis(i) = curve_gain(mu);
                     }
 
                 }
             }
-            /*
-             // this is not fully working yet
-            if (phi_alpha != 0.)
-            {
-                // warp azimuth
-                // as we are using azimuth from -pi....pi
-                double phi_temp = Sph_coord(i,0) * 0.5f;
-
-                double mu = sin(phi_temp);
-
-                if (phi_curve_param <= 0.5f)
-                {
-                    // warp towards a pole
-
-                    Sph_coord_mod(i,0) = asin((mu+phi_alpha)/(1+phi_alpha*mu));
-
-                    // pre emphasis
-                    pre_emphasis(i) *= (1+phi_alpha*mu)/sqrt(1-phi_alpha*phi_alpha);
-                } else {
-                    //warp towards equator (< 0.)or away from equator (> 0.)
-                    // in the paper this parameter is called beta
-
-                    // pre emphasis
-                    double pre_emph_temp = sqrt((1-abs(phi_alpha))*(1+abs(phi_alpha)*mu*mu))/(1-abs(phi_alpha)*mu*mu);
-
-                    if (phi_alpha > 0.) {
-
-                        Sph_coord_mod(i,0) = asin((phi_alpha-1+sqrt(pow(phi_alpha-1,2)+4*phi_alpha*pow(mu,2)))/(2*phi_alpha*mu));
-                        pre_emphasis(i) *= pre_emph_temp;
-
-                    } else {
-                        Sph_coord_mod(i,0) = asin(((1+phi_alpha)*mu)/(1+phi_alpha*pow(mu,2)));
-                        pre_emphasis(i) *= 1/pre_emph_temp; // this is ^sgn(beta)
-                    }
-
-                }
-                Sph_coord_mod(i,0) *= 2;
-            }
-            */
-
             if (phi_alpha != 0.f)
             {
                 // warp azimuth
@@ -408,8 +382,14 @@ void Ambix_warpAudioProcessor::calcParams()
                 {
                     // warp towards poles
                     Sph_coord_mod(i,0) = asin((sin(phi_temp)+phi_alpha)/(1.f+phi_alpha*sin(phi_temp)));
+
+                    // pre emphasis: sqrt(d phi_mod / d phi), see above
+                    pre_emphasis(i) *= sqrt(sqrt(1-phi_alpha*phi_alpha)/(1+phi_alpha*sin(phi_temp)));
                 } else {
                     //warp towards equator
+
+                    // pre emphasis
+                    pre_emphasis(i) *= sqrt(sqrt(1-phi_alpha*phi_alpha)/(1+phi_alpha*cos(phi_temp*2)));
 
                     if (phi_temp > 0)
                     {
@@ -442,6 +422,17 @@ void Ambix_warpAudioProcessor::calcParams()
         // calculate new transformation matrix
 
         Sh_transf.noalias() = *Sh_matrix_inv * Sh_matrix_mod;
+
+        // the matrix is calculated for N3D, the audio signals are SN3D:
+        // convert SN3D -> N3D at the input (columns) and back at the output (rows)
+        // (in place, this runs on the audio thread)
+        double sn3d_to_n3d[AMBI_CHANNELS];
+        for (int acn = 0; acn < AMBI_CHANNELS; acn++)
+            sn3d_to_n3d[acn] = sqrt(2.*floor(sqrt((double)acn)) + 1.);
+
+        for (int in = 0; in < AMBI_CHANNELS; in++)
+            for (int out = 0; out < AMBI_CHANNELS; out++)
+                Sh_transf(out,in) *= sn3d_to_n3d[in] / sn3d_to_n3d[out];
 
         // threshold coefficients
         for (int i = 0; i < Sh_transf.size(); i++)
