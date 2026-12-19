@@ -292,7 +292,7 @@ LV2 plug-ins are fixed-order (like VST2), using the `AMBI_ORDER` CMake variable 
 
 ## Changelog
 
-### Unreleased <!-- omit in toc -->
+### v0.5.2 (2026-12-19) <!-- omit in toc -->
 
 - `ambix_warp`: fixed the pre-emphasis for elevation warping; it was inverted, and for warping towards the equator also evaluated at the wrong angle, so it increased level differences instead of evening them out
 - `ambix_warp`: pre-emphasis now also works for azimuth warping
